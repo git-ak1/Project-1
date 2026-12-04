@@ -68,7 +68,9 @@ label {
   font-weight: 600;
 }
 
-input {
+input,
+select,
+textarea {
   font: inherit;
   padding: 12px;
   border: 1px solid var(--border);
@@ -114,4 +116,101 @@ button:disabled {
 .ok {
   color: var(--ok);
   margin: 0;
+}
+
+select {
+  background: var(--card);
+}
+
+textarea {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  resize: vertical;
+}
+
+a {
+  color: var(--accent);
+}
+
+.button-link {
+  display: block;
+  text-align: center;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.card.chat {
+  max-width: 640px;
+}
+
+.transcript {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 20px;
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.bubble {
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.bubble p {
+  margin: 6px 0 0;
+}
+
+.bubble.guest {
+  justify-self: end;
+  max-width: 85%;
+  background: var(--bg);
+}
+
+.bubble.bot {
+  justify-self: start;
+  max-width: 95%;
+}
+
+.tag {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.decision {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: baseline;
+  font-size: 0.9rem;
+}
+
+.decision code {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.decision.approved strong {
+  color: var(--ok);
+}
+
+.decision.escalated_human_approval strong {
+  color: var(--accent);
+}
+
+.decision.blocked_not_owner strong,
+.decision.blocked_ineligible strong {
+  color: var(--error);
+}
+
+.small {
+  font-size: 0.8rem;
 }

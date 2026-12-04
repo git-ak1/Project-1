@@ -11,33 +11,11 @@ out/
 next-env.d.ts
 *.tsbuildinfo
 
-# Python bytecode and caches
-__pycache__/
-*.py[cod]
-*.pyo
+# Local tool settings
+.claude/
+.vercel/
 
-# Virtual environments
-.venv/
-venv/
-env/
-
-# Packaging / build output
-build/
-dist/
-*.egg-info/
-
-# Test and tool caches
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-htmlcov/
-
-# Logs
+# Logs and OS files
 *.log
-
-# Editor / OS files
-.vscode/
-.idea/
 .DS_Store
 Thumbs.db

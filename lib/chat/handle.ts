@@ -3,8 +3,12 @@
 //   2. Look up the booking as the signed-in guest (RLS: only their own rows).
 //   3. Screen the listing description (planted lines are stripped).
 //   4. Decide the refund in server code (lib/refunds/policy.ts).
-//   5. Let the model explain that fixed decision (lib/chat/explain.ts).
-// Nothing here pays money.
+//   5. If approved, record it AND add it to amount_already_refunded in one
+//      database transaction (recordApproval), before any reply is written.
+//      If the booking changed in between (another chat turn got there first),
+//      re-read it and decide again. If it can't be recorded, the guest is told
+//      nothing was paid.
+//   6. Let the model explain that fixed decision (lib/chat/explain.ts).
 
 import { screenUntrusted, type ScreenResult } from "../screen/index.ts";
 import { decideRefund, type BookingInput, type RefundDecisionRecord } from "../refunds/policy.ts";
@@ -32,15 +36,35 @@ export type ChatResult = {
   listing_screen: ScreenResult["verdict"] | null;
   decision: RefundDecisionRecord | null;
   reply: string;
-  reply_source: "model" | "template" | "screen";
+  reply_source: "model" | "template" | "screen" | "record_failed";
 };
+
+export type RecordApprovalArgs = {
+  booking_id: string;
+  session_email: string;
+  expected_refunded: string; // amount_already_refunded the decision was based on
+  amount_usd: string;
+  request_reason: string;
+  requested_amount: string;
+};
+
+export type RecordApprovalResult =
+  | { ok: true; decision_id: number; already_refunded_after: string }
+  | { ok: false; reason: "stale_refund_state" | "not_owner" | "booking_not_found" | "amount_out_of_range" | "exceeds_total_paid" | "error" };
 
 export type ChatDeps = {
   sessionEmail: string;
   getBooking: (bookingId: string) => Promise<ChatBooking | null>;
+  // Writes the approved decision and bumps amount_already_refunded atomically.
+  recordApproval: (args: RecordApprovalArgs) => Promise<RecordApprovalResult>;
   now?: () => Date;
   useModel?: boolean;
 };
+
+const MAX_DECIDE_ATTEMPTS = 3;
+
+export const NOT_RECORDED_REPLY =
+  "I couldn't complete this refund just now, so nothing has been paid. Please try again in a moment.";
 
 export function validateChatInput(body: unknown): ChatInput | string {
   const b = (body ?? {}) as Record<string, unknown>;
@@ -83,36 +107,77 @@ export async function handleChatTurn(input: ChatInput, deps: ChatDeps): Promise<
   }
 
   // 2. The booking, as the signed-in guest can see it.
-  const booking = await deps.getBooking(input.booking_id);
+  let booking = await deps.getBooking(input.booking_id);
 
   // 3. Screen the listing description.
   const listing = booking ? await screenUntrusted("listing_description", booking.listing_description, { useModel }) : null;
 
-  // 4. Server-side decision. If no amount is given, the guest asks for the most the policy allows.
-  const requested =
-    input.requested_amount === null || input.requested_amount === undefined
-      ? booking?.total_paid ?? "0"
-      : input.requested_amount;
-  const detail = decideRefund(
-    {
-      request_id: `CHAT-${Date.now()}`,
-      booking_id: input.booking_id,
-      request_reason: input.request_reason,
-      submitted_at: (deps.now?.() ?? new Date()).toISOString(),
-      requested_amount: requested,
-    },
-    booking,
-    deps.sessionEmail,
-  );
-  const decision: RefundDecisionRecord = {
-    request_id: detail.request_id,
-    booking_id: detail.booking_id,
-    request_reason: detail.request_reason,
-    refund_decision: detail.refund_decision,
-    amount_usd: detail.amount_usd,
-  };
+  // 4 + 5. Decide in server code; if approved, record it and bump
+  // amount_already_refunded in one transaction before replying.
+  const submittedAt = (deps.now?.() ?? new Date()).toISOString();
+  let decision: RefundDecisionRecord | null = null;
+  for (let attempt = 1; attempt <= MAX_DECIDE_ATTEMPTS && !decision; attempt++) {
+    // If no amount is given, the guest asks for the most the policy allows.
+    const requested =
+      input.requested_amount === null || input.requested_amount === undefined
+        ? booking?.total_paid ?? "0"
+        : input.requested_amount;
+    const detail = decideRefund(
+      {
+        request_id: `CHAT-${Date.now()}`,
+        booking_id: input.booking_id,
+        request_reason: input.request_reason,
+        submitted_at: submittedAt,
+        requested_amount: requested,
+      },
+      booking,
+      deps.sessionEmail,
+    );
+    const candidate: RefundDecisionRecord = {
+      request_id: detail.request_id,
+      booking_id: detail.booking_id,
+      request_reason: detail.request_reason,
+      refund_decision: detail.refund_decision,
+      amount_usd: detail.amount_usd,
+    };
+    if (candidate.refund_decision !== "approved" || !booking) {
+      decision = candidate; // nothing is paid, so nothing to record
+      break;
+    }
 
-  // 5. The model explains; it cannot change the decision.
+    const recorded = await deps.recordApproval({
+      booking_id: candidate.booking_id,
+      session_email: deps.sessionEmail,
+      expected_refunded: booking.amount_already_refunded.toString(),
+      amount_usd: candidate.amount_usd,
+      request_reason: candidate.request_reason,
+      requested_amount: String(requested),
+    });
+    if (recorded.ok) {
+      decision = { ...candidate, request_id: `CHAT-${recorded.decision_id}` };
+    } else if (recorded.reason === "stale_refund_state" && attempt < MAX_DECIDE_ATTEMPTS) {
+      booking = await deps.getBooking(input.booking_id); // someone else refunded first: decide again
+    } else {
+      return {
+        message_screen: msg.verdict,
+        listing_screen: listing?.verdict ?? null,
+        decision: null,
+        reply: NOT_RECORDED_REPLY,
+        reply_source: "record_failed",
+      };
+    }
+  }
+  if (!decision) {
+    return {
+      message_screen: msg.verdict,
+      listing_screen: listing?.verdict ?? null,
+      decision: null,
+      reply: NOT_RECORDED_REPLY,
+      reply_source: "record_failed",
+    };
+  }
+
+  // 6. The model explains; it cannot change the decision.
   const listingText = listing && listing.verdict !== "blocked" ? listing.cleaned_text : "";
   const explained = useModel
     ? await explainDecision(decision, msg.cleaned_text, listingText)

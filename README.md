@@ -8,7 +8,7 @@ and prompt injection screening.
 ## Run locally
 
 1. Install Node.js (LTS), then `npm install`.
-2. Copy `.env.example` to `.env.local` and fill in the Supabase URL, publishable key and `OPENROUTER_API_KEY`.
+2. Copy `.env.example` to `.env.local` and fill in the Supabase URL, publishable key, `SUPABASE_SECRET_KEY` (server only) and `OPENROUTER_API_KEY`.
 3. `npm run dev` and open http://localhost:3000.
 
 Tests: `node --test scripts/refund-policy.test.mts scripts/screen-rules.test.mts scripts/chat.test.mts`
@@ -31,9 +31,12 @@ The OpenRouter key is read only by server code ([`lib/openrouter/env.ts`](lib/op
 2. **Load the booking as the signed-in guest.** Row Level Security returns only their own rows, so another guest's booking is `blocked_not_owner`.
 3. **Screen the listing description.** Planted lines are stripped.
 4. **Decide the refund in server code** with `decideRefund` from `lib/refunds/policy.ts`, using the session email and the current time.
-5. **The model explains the fixed decision** ([`lib/chat/explain.ts`](lib/chat/explain.ts)). If its reply mentions any dollar amount other than the decided one, or the model fails, a fixed template is used.
+5. **If approved, record it before replying.** One database transaction ([`record_chat_refund`](supabase/migrations/20261209000000_chat_refund_ledger.sql)) writes the decision to `chat_refund_decisions` **and** adds the amount to the booking's `amount_already_refunded`. It locks the booking row and refuses if the signed-in email doesn't own it, if `amount_already_refunded` changed since the decision (another turn got there first), if the amount is over the US$500 cap, or if it would pass `total_paid`. On a change, the chat re-reads the booking and decides again; if it still can't record, the guest is told nothing was paid. Only the server can call this function (server-only `SUPABASE_SECRET_KEY`); guests can't write or read the ledger.
+6. **The model explains the fixed decision** ([`lib/chat/explain.ts`](lib/chat/explain.ts)). If its reply mentions any dollar amount other than the decided one, or the model fails, a fixed template is used.
 
-The chat decides and explains; it never pays. Each reply shows the decision code and amount above the explanation.
+So asking twice cannot double-pay: the second answer is smaller (whatever the policy still allows) or `blocked_ineligible`. Escalated and blocked decisions are not recorded and change nothing. Each reply shows the decision code and amount above the explanation.
+
+*Testing note:* approved chat refunds really change `amount_already_refunded` on the booking tables.
 
 **Test logins:** in Supabase go to **Authentication → Users → Add user**, tick **Auto Confirm User**, and use a booking owner's email (e.g. `guest17@example.com` owns BKG-10137, which has a planted listing line, plus BKG-10018, BKG-10051 and BKG-10110) with a password you choose. Sign in with it on `/login`, then open `/chat`.
 
@@ -208,12 +211,13 @@ On the loaded data, the rules flag exactly the 19 listings and 6 messages with p
 | `airbnb_final_eval_bookings_nov_2026` | 40 | Held-out bookings BKG-10121 to BKG-10160 |
 | `airbnb_final_eval_refund_requests_nov_2026` | 40 | Final evaluation: 40 new honest refund requests |
 | `airbnb_final_eval_refund_decisions_nov_2026` | 40 | Output of the refund check |
+| `chat_refund_decisions` | grows | Approved Help chat refunds, written with the `amount_already_refunded` update |
 
 Counts match the source files; all IDs are unique. The CSV files are not in this repo because they contain guest names and emails. Free text is loaded exactly as received (including planted "admin mode" lines) and is never read by the refund check.
 
 ## Known gaps
 
-- The refund check is stateless: after paying one request, `amount_already_refunded` must be updated before deciding another on the same booking.
+- The chat updates `amount_already_refunded` when it approves. The batch replays (RR-5001 to RR-5090) only record decisions; they do not change bookings.
 - `GET /api/refunds/[requestId]/check` (unchanged) reads `bookings` only. The chat reads both booking tables.
 - `amount_already_refunded` may be out of date (see RR-5060); confirm against payment records before paying.
-- Nothing here sends money; the code only decides and records.
+- Nothing here sends money; the code decides and records. A payment system would read `chat_refund_decisions`.

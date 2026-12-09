@@ -1,9 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { handleChatTurn, validateChatInput, type ChatBooking } from "@/lib/chat/handle";
+import { recordApprovalInSupabase } from "@/lib/chat/record";
 
 // POST /api/chat  { booking_id, message, request_reason, requested_amount? }
-// One Help chat turn for the signed-in guest. Decides and explains; never pays.
+// One Help chat turn for the signed-in guest. An approved refund is recorded
+// and added to amount_already_refunded before the reply is sent.
 
 const BOOKING_COLUMNS =
   "booking_id, guest_user_email, check_in, cancellation_policy, total_paid, amount_already_refunded, listing_description";
@@ -45,6 +47,10 @@ export async function POST(request: NextRequest) {
     return null;
   };
 
-  const result = await handleChatTurn(input, { sessionEmail: user.email, getBooking });
+  const result = await handleChatTurn(input, {
+    sessionEmail: user.email,
+    getBooking,
+    recordApproval: recordApprovalInSupabase,
+  });
   return NextResponse.json(result);
 }

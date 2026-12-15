@@ -7,6 +7,10 @@ import { recordApprovalInSupabase } from "@/lib/chat/record";
 // One Help chat turn for the signed-in guest. An approved refund is recorded
 // and added to amount_already_refunded before the reply is sent.
 
+// Model steps are time-limited in lib/chat/handle.ts (about 30s worst case);
+// this is only an outer safety net.
+export const maxDuration = 60;
+
 const BOOKING_COLUMNS =
   "booking_id, guest_user_email, check_in, cancellation_policy, total_paid, amount_already_refunded, listing_description";
 const BOOKING_TABLES = ["bookings", "airbnb_final_eval_bookings_nov_2026"] as const;

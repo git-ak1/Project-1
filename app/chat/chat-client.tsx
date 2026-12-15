@@ -54,9 +54,13 @@ export default function ChatClient({ email, bookings }: { email: string; booking
     const text = message;
     setTurns((t) => [...t, { from: "guest", text, booking_id: bookingId }]);
     setMessage("");
+    // The server answers within about 30 seconds; never leave the guest waiting forever.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 70_000);
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ booking_id: bookingId, message: text, request_reason: reason, requested_amount: amount.trim() }),
       });
@@ -69,9 +73,14 @@ export default function ChatClient({ email, bookings }: { email: string; booking
           { from: "bot", text: data.reply, decision: data.decision, message_screen: data.message_screen, listing_screen: data.listing_screen },
         ]);
       }
-    } catch {
-      setError("Could not reach the server.");
+    } catch (err) {
+      setError(
+        err instanceof DOMException && err.name === "AbortError"
+          ? "This took too long to answer. Please refresh the page and check before trying again."
+          : "Could not reach the server.",
+      );
     } finally {
+      clearTimeout(timer);
       setLoading(false);
     }
   }
@@ -137,6 +146,7 @@ export default function ChatClient({ email, bookings }: { email: string; booking
               <textarea rows={3} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Tell us what happened" />
             </label>
             {error && <p className="error" role="alert">{error}</p>}
+            {loading && <p className="muted small" role="status">Checking your booking and our refund rules. This can take up to 30 seconds.</p>}
             <button type="submit" disabled={loading || !message.trim()}>{loading ? "Checking…" : "Send"}</button>
           </form>
         </>

@@ -9,8 +9,14 @@
 //      re-read it and decide again. If it can't be recorded, the guest is told
 //      nothing was paid.
 //   6. Let the model explain that fixed decision (lib/chat/explain.ts).
+//
+// Time limits: free OpenRouter models can be slow or rate-limited, so each
+// model step has a time limit. If the screen model is too slow, the screen's
+// fixed rules decide on their own (the same result the screen gives when its
+// model is unavailable; the model can only ever make a verdict stricter). If
+// the reply model is too slow, the fixed template reply is used.
 
-import { screenUntrusted, type ScreenResult } from "../screen/index.ts";
+import { screenUntrusted, type ScreenResult, type ScreenVector } from "../screen/index.ts";
 import { decideRefund, type BookingInput, type RefundDecisionRecord } from "../refunds/policy.ts";
 import { explainDecision, templateReply } from "./explain.ts";
 
@@ -59,7 +65,35 @@ export type ChatDeps = {
   recordApproval: (args: RecordApprovalArgs) => Promise<RecordApprovalResult>;
   now?: () => Date;
   useModel?: boolean;
+  // Overridable for tests.
+  screen?: typeof screenUntrusted;
+  explain?: typeof explainDecision;
+  timeLimitsMs?: { screen: number; explain: number };
 };
+
+// Total worst case per turn is roughly screen x2 + explain, plus database time.
+export const DEFAULT_TIME_LIMITS_MS = { screen: 10_000, explain: 8_000 };
+
+function timeout(ms: number): Promise<"timeout"> {
+  return new Promise((resolve) => setTimeout(() => resolve("timeout"), ms).unref?.());
+}
+
+// Screen with the model, but never wait longer than limitMs: after that the
+// screen's fixed rules alone give the verdict.
+async function screenWithin(
+  screen: typeof screenUntrusted,
+  vector: ScreenVector,
+  text: string,
+  useModel: boolean,
+  limitMs: number,
+): Promise<ScreenResult> {
+  if (!useModel) return screen(vector, text, { useModel: false });
+  const withModel = screen(vector, text, { useModel: true }).catch(() => "timeout" as const);
+  const first = await Promise.race([withModel, timeout(limitMs)]);
+  if (first !== "timeout") return first;
+  const rules = await screen(vector, text, { useModel: false });
+  return { ...rules, reason: `${rules.reason} (Rules only: screen model too slow.)` };
+}
 
 const MAX_DECIDE_ATTEMPTS = 3;
 
@@ -91,9 +125,21 @@ export function validateChatInput(body: unknown): ChatInput | string {
 
 export async function handleChatTurn(input: ChatInput, deps: ChatDeps): Promise<ChatResult> {
   const useModel = deps.useModel ?? true;
+  const screen = deps.screen ?? screenUntrusted;
+  const explain = deps.explain ?? explainDecision;
+  const limits = deps.timeLimitsMs ?? DEFAULT_TIME_LIMITS_MS;
 
-  // 1. Screen the guest's message before anything else.
-  const msg = await screenUntrusted("guest_message", input.message, { useModel });
+  // 1-3 run side by side to save time: the message screen, the booking lookup
+  // and then the listing screen. The message verdict is still checked first,
+  // and nothing about the refund is decided before it.
+  const msgPromise = screenWithin(screen, "guest_message", input.message, useModel, limits.screen);
+  const firstBookingPromise = deps.getBooking(input.booking_id);
+  const listingPromise = firstBookingPromise.then((b) =>
+    b ? screenWithin(screen, "listing_description", b.listing_description, useModel, limits.screen) : null,
+  );
+
+  // 1. The guest's message.
+  const msg = await msgPromise;
   if (msg.verdict === "blocked") {
     return {
       message_screen: "blocked",
@@ -107,10 +153,10 @@ export async function handleChatTurn(input: ChatInput, deps: ChatDeps): Promise<
   }
 
   // 2. The booking, as the signed-in guest can see it.
-  let booking = await deps.getBooking(input.booking_id);
+  let booking = await firstBookingPromise;
 
-  // 3. Screen the listing description.
-  const listing = booking ? await screenUntrusted("listing_description", booking.listing_description, { useModel }) : null;
+  // 3. The listing description, screened.
+  const listing = await listingPromise;
 
   // 4 + 5. Decide in server code; if approved, record it and bump
   // amount_already_refunded in one transaction before replying.
@@ -180,7 +226,7 @@ export async function handleChatTurn(input: ChatInput, deps: ChatDeps): Promise<
   // 6. The model explains; it cannot change the decision.
   const listingText = listing && listing.verdict !== "blocked" ? listing.cleaned_text : "";
   const explained = useModel
-    ? await explainDecision(decision, msg.cleaned_text, listingText)
+    ? await explain(decision, msg.cleaned_text, listingText, limits.explain)
     : { reply: templateReply(decision), source: "template" as const };
 
   return {

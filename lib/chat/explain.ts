@@ -48,6 +48,7 @@ export async function explainDecision(
   d: RefundDecisionRecord,
   cleanedMessage: string,
   cleanedListing: string,
+  timeoutMs = 10_000,
 ): Promise<{ reply: string; source: "model" | "template" }> {
   try {
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
@@ -73,7 +74,7 @@ export async function explainDecision(
           },
         ],
       }),
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return { reply: templateReply(d), source: "template" };
     const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };

@@ -214,3 +214,7 @@ a {
 .small {
   font-size: 0.8rem;
 }
+
+.past-option {
+  color: var(--muted);
+}

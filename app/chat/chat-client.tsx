@@ -8,7 +8,12 @@ export type BookingOption = {
   check_in: string;
   cancellation_policy: string;
   total_paid: string;
+  upcoming: boolean; // check-in still ahead
 };
+
+function bookingLabel(b: BookingOption) {
+  return `${b.booking_id} · ${b.listing_title} · check-in ${b.check_in} · ${b.cancellation_policy} · US$${b.total_paid}`;
+}
 
 type Decision = {
   request_id: string;
@@ -122,13 +127,25 @@ export default function ChatClient({ email, bookings }: { email: string; booking
             <label>
               Booking
               <select value={bookingId} onChange={(e) => setBookingId(e.target.value)}>
-                {bookings.map((b) => (
-                  <option key={b.booking_id} value={b.booking_id}>
-                    {b.booking_id} · {b.listing_title} · check-in {b.check_in} · {b.cancellation_policy} · US${b.total_paid}
-                  </option>
-                ))}
+                {bookings.some((b) => b.upcoming) && (
+                  <optgroup label="Upcoming">
+                    {bookings.filter((b) => b.upcoming).map((b) => (
+                      <option key={b.booking_id} value={b.booking_id}>{bookingLabel(b)}</option>
+                    ))}
+                  </optgroup>
+                )}
+                {bookings.some((b) => !b.upcoming) && (
+                  <optgroup label="Past stays (check-in has passed, no automatic refund)">
+                    {bookings.filter((b) => !b.upcoming).map((b) => (
+                      <option key={b.booking_id} value={b.booking_id} className="past-option">{bookingLabel(b)}</option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </label>
+            {bookings.find((b) => b.booking_id === bookingId && !b.upcoming) && (
+              <p className="muted small">This stay's check-in has passed, so an automatic refund isn't possible. You can still send a message.</p>
+            )}
             <label>
               Reason
               <select value={reason} onChange={(e) => setReason(e.target.value)}>

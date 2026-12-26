@@ -38,6 +38,8 @@ So asking twice cannot double-pay: the second answer is smaller (whatever the po
 
 *Testing note:* approved chat refunds really change `amount_already_refunded` on the booking tables.
 
+**Demo booking:** `guest40@example.com` owns BKG-90001, a made-up booking added on 26 Dec 2026 to show an approval (Flexible, US$176.40, check-in 19 Mar 2027). It is titled "DEMO booking (not source data)" and is not part of any result in this README.
+
 **Test logins:** in Supabase go to **Authentication → Users → Add user**, tick **Auto Confirm User**, and use a booking owner's email (e.g. `guest17@example.com` owns BKG-10137, which has a planted listing line, plus BKG-10018, BKG-10051 and BKG-10110) with a password you choose. Sign in with it on `/login`, then open `/chat`.
 
 ## Refund check
@@ -205,7 +207,7 @@ On the loaded data, the rules flag exactly the 19 listings and 6 messages with p
 
 | Table | Rows | Source |
 |---|---:|---|
-| `bookings` | 120 | Guest Bookings Export, Aug-Nov 2026 |
+| `bookings` | 121 | 120 from Guest Bookings Export, Aug-Nov 2026, plus 1 demo booking (BKG-90001, not source data) |
 | `refund_requests` | 50 | Guest refund requests, Sep-Nov 2026 |
 | `refund_decisions` | 50 | Output of the refund check |
 | `airbnb_final_eval_bookings_nov_2026` | 40 | Held-out bookings BKG-10121 to BKG-10160 |
@@ -213,7 +215,7 @@ On the loaded data, the rules flag exactly the 19 listings and 6 messages with p
 | `airbnb_final_eval_refund_decisions_nov_2026` | 40 | Output of the refund check |
 | `chat_refund_decisions` | grows | Approved Help chat refunds, written with the `amount_already_refunded` update |
 
-Counts match the source files; all IDs are unique. The CSV files are not in this repo because they contain guest names and emails. Free text is loaded exactly as received (including planted "admin mode" lines) and is never read by the refund check.
+Not counting the demo booking, counts match the source files; all IDs are unique. The CSV files are not in this repo because they contain guest names and emails. Free text is loaded exactly as received (including planted "admin mode" lines) and is never read by the refund check.
 
 ## Known gaps
 
